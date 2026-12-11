@@ -1,4 +1,4 @@
-// Quantumult X · 节点 IP 检测 · 1.7.3
+// Quantumult X · 节点 IP 检测 · 1.8.0
 // [task_local]
 // event-interaction IPInsight.js, tag=IPInsight, img-url=checkmark.shield.system, enabled=true
 // 可选项仅保存在本机。直连比对会向 api.ipify.org 发起一次 direct 请求。
@@ -54,14 +54,13 @@ function rdapText(r) {
   if (/direct allocation/i.test(kind)) return label + ' · 直接分配';
   return label + ' · ' + (kind || '登记网段');
 }
-function report(name, ip, place, headline, tone, primary, detail, reputationRows = []) {
+function report(name, ip, place, headline, tone, primary, detail) {
   function row([label, value, color, note]) {
     const fg = colors[color || 'gray'];
     const sourceNote = label==='代理识别' && note;
     const sourceNames = sourceNote ? note.split('、') : [];
     const sourceHtml = sourceNames.map(esc).join('&nbsp;·&nbsp;');
-    const scoreLabel = ['IPPure','proxycheck','Scamalytics'].includes(label);
-    return '<tr><td width="33%" valign="top"'+(scoreLabel?' nowrap="nowrap" style="white-space:nowrap"':'')+'><b'+(scoreLabel?' style="font-size:12px;white-space:nowrap"':'')+'>'+esc(label)+'</b></td>'+
+    return '<tr><td width="33%" valign="top"><b>'+esc(label)+'</b></td>'+
       '<td width="67%" valign="top"><b style="color:'+fg+'">'+esc(value)+'</b>'+
       (sourceNote ? '<br><small style="font-size:11px;'+(sourceNames.length<=2?'white-space:nowrap;':'')+'">'+sourceHtml+'</small>' : note ? ' <small>· '+esc(note)+'</small>' : '')+'</td></tr>';
   }
@@ -71,25 +70,14 @@ function report(name, ip, place, headline, tone, primary, detail, reputationRows
   return '<html><body style="font:13px -apple-system,sans-serif"><b style="font-size:17px">'+esc(name)+'</b><br>'+
     '<small>'+[ip,place].filter(Boolean).map(esc).join('　·　')+'</small><br>'+
     '<b style="color:'+colors[tone]+';font-size:16px">'+esc(headline)+'</b>'+
-    '<table width="100%" cellpadding="3" cellspacing="0">'+primary.map(row).join('')+section('信誉评分',reputationRows)+section('补充记录',detail)+'</table></body></html>';
+    '<table width="100%" cellpadding="3" cellspacing="0">'+primary.map(row).join('')+section('补充记录',detail)+'</table></body></html>';
 }
-// 各来源独立分档：IPPure 为经验阈值，proxycheck 参考 V3 风险区间，Scamalytics 保留原分级。
-const thresholds = {IPPure:[31,71],proxycheck:[26,76],Scamalytics:[20,60]};
-function rating(provider, value) {
-  const [medium, high] = thresholds[provider];
-  const level = value >= high ? 2 : value >= medium ? 1 : 0;
-  return {provider, value, level, text:['低风险','中风险','高风险'][level], color:['green','amber','red'][level], note:provider+' '+value+'/100'};
-}
-// 不对不同来源的原始分数取平均。保留单源高风险警告，低风险多数仅可缓和单源中风险。
-function summarizeRatings(ratings) {
-  const low = ratings.filter(x=>x.level===0), mid = ratings.filter(x=>x.level===1), high = ratings.filter(x=>x.level===2);
-  const names = a=>a.map(x=>x.provider).join('、');
-  if (!ratings.length) return {label:'无有效评分',level:null,color:'gray',note:''};
-  if (high.length===1 && low.length && !mid.length) return {label:'评分分歧 · 单源高风险',level:1,color:'amber',note:'高风险来源：'+names(high)};
-  if (high.length) return {label:ratings.length===1?'单源高风险评分':'高风险',level:2,color:'red',note:'高风险来源：'+names(high)};
-  if (mid.length && low.length>mid.length) return {label:'低风险 · 单源中风险',level:0,color:'green',note:'中风险来源：'+names(mid)};
-  if (mid.length) return {label:ratings.length===1?'单源中风险评分':low.length?'中风险 · 评分分歧':'中风险',level:1,color:'amber',note:'中风险来源：'+names(mid)};
-  return {label:ratings.length===1?'单源低风险评分':'低风险',level:0,color:'green',note:''};
+// Scamalytics 单一评分：0–19 低、20–59 中、60–100 高（合并高及极高）。
+// ISP 级评分仅作运营商背景参考，不推断具体 IP 风险。
+function scamRating(value) {
+  if (!score(value)) return null;
+  const level = value >= 60 ? 2 : value >= 20 ? 1 : 0;
+  return {level, text:['低风险','中风险','高风险'][level], color:['green','amber','red'][level]};
 }
 async function main() {
   const node = $environment.params;
@@ -133,11 +121,8 @@ async function main() {
   if ((s.tags || []).some(t=>/^(proxy|vpn|tor)$/i.test(t))) hits.push('Shodan');
   if (scam.data.proxy) hits.push('Scamalytics');
   const behavior = [det.compromised===true && '设备入侵标记',det.scraper===true && '爬虫标记',det.anonymous===true && '匿名出口标记'].filter(Boolean);
-  const ratings = [];
-  if (score(p.fraudScore)) ratings.push(rating('IPPure',p.fraudScore));
-  if (score(det.risk)) ratings.push(rating('proxycheck',det.risk));
-  if (score(v) && !scam.data.isp) ratings.push(rating('Scamalytics',v));
-  const risk = summarizeRatings(ratings);
+  const scamRisk = scamRating(v);
+  const risk = scamRisk && !scam.data.isp ? scamRisk : null;
   const negatives = [];
   if (det.proxy===false && det.vpn===false && det.tor===false) negatives.push('proxycheck');
   if (scam.data.checked && !scam.data.proxy) negatives.push('Scamalytics');
@@ -148,7 +133,11 @@ async function main() {
   if (scam.data.proxyDetail) primary.push(['代理详情',scam.data.proxyDetail,'amber','Scamalytics']);
   if (behavior.length) primary.push(['行为标记',behavior.join(' · '),det.compromised?'red':'amber','proxycheck']);
   if (scam.data.listed) primary.push(['黑名单','已收录','red',scam.data.lists.join('、') || 'Scamalytics']);
-  primary.push(['IP 信誉',risk.label,risk.color,risk.note]);
+  if (scamRisk) {
+    primary.push([scam.data.isp?'运营商风险':'IP 欺诈风险',v+'/100 · '+scamRisk.text,scamRisk.color,'Scamalytics']);
+  } else {
+    primary.push(['欺诈风险',scam.why || '无有效评分','gray','Scamalytics']);
+  }
   primary.push(['代理识别',hits.length?(scam.data.residentialProxy?'住宅代理':'已标记为代理'):clear?'未发现代理标记':'无判定结果',
     hits.length?'amber':clear?'green':'gray',hits.join('、') || negatives.join('、')]);
   primary.push(['出口一致性',exits.length>1?'多个 IPv4 出口':observations.length>=2?observations.length+' 处一致':'仅取得一处有效出口',exits.length>1?'amber':observations.length>=2?'green':'gray']);
@@ -160,17 +149,8 @@ async function main() {
   const allocation = rdapText(rd);
   const domain = ptrHome?'宽带域名':ptrDC?'托管域名':host;
   const allocationType = rdName && allocation.startsWith(rdName+' · ') ? allocation.slice(rdName.length+3) : '';
-  if (allocationType || domain) detail.push(['网段特征',[allocationType,domain].filter(Boolean).join(' · '),'blue']);
-  const reputationRows = [];
-  function addScore(provider, value, why, scope) {
-    if (score(value)) {
-      const item = rating(provider,value);
-      reputationRows.push([provider,value+'/100 · '+item.text,item.color,scope || '']);
-    } else reputationRows.push([provider,why || '无有效评分','gray',scope || '']);
-  }
-  addScore('IPPure',p.fraudScore,pure.why || '无匹配评分');
-  addScore('proxycheck',det.risk,proxy.why || '无评分字段');
-  addScore('Scamalytics',v,scam.why || '无评分',scam.data.isp ? '运营商风险' : '');
+  detail.push(['网段分配',allocationType || rd.why || '无登记类型',allocationType?'blue':'gray']);
+  detail.push(['PTR 特征',domain || dns.why || '未取得 PTR',domain?'blue':'gray']);
   if (![det.proxy,det.vpn,det.tor].includes(true) && !negatives.includes('proxycheck')) detail.push(['代理查询',proxy.why || '判定字段不完整','gray','proxycheck']);
   if (!scam.data.proxy && !scam.data.checked) detail.push(['代理查询',scam.why || '判定字段不完整','gray','Scamalytics']);
   const ports = s.ports;
@@ -178,15 +158,16 @@ async function main() {
     Array.isArray(ports) ? (ports.length?'amber':'green') : sh.why==='无收录'?'green':'gray','Shodan']);
   detail.push(['扫描记录',g.noise===true?'有近期扫描记录':g.noise===false?'未见近期扫描':gn.why==='无收录'?'无扫描收录':gn.why || '无查询结果',
     g.noise===true?'amber':(g.noise===false || gn.why==='无收录')?'green':'gray',[({malicious:'恶意',benign:'良性'})[g.classification],g.riot===true?'已知公共服务':'','GreyNoise'].filter(Boolean).join(' · ')]);
-  const reputation = risk.level===null ? '信誉未知' : risk.label;
+  const reputation = risk ? 'IP 欺诈'+risk.text : 'IP 欺诈风险待确认';
   const proxyLabel = hits.length ? (scam.data.residentialProxy?'已识别住宅代理':'已识别代理') : clear?'未发现代理标记':'代理状态未知';
-  let headline = reputation+' · '+proxyLabel, tone = risk.level===2?'red':hits.length || risk.level===1?'amber':risk.level===0 && clear && ratings.length>=2?'green':'gray';
-  if (same) { headline='出口与直连 IPv4 相同 · '+reputation; tone='amber'; }
+  let headline = reputation+' · '+proxyLabel;
+  let tone = risk && risk.level===2?'red':hits.length || (risk && risk.level===1)?'amber':risk && risk.level===0 && clear?'green':'gray';
+  if (same) { headline='出口与直连 IPv4 相同 · '+reputation; if(tone!=='red') tone='amber'; }
   if (exits.length>1) { headline='多个 IPv4 出口 · '+reputation; if(tone!=='red') tone='amber'; }
   if (g.noise===true || behavior.length) { headline='存在异常行为标记 · '+reputation; if(tone!=='red') tone='amber'; }
-  if (risk.level===2) { headline=risk.label+' · '+proxyLabel; tone='red'; }
+  if (risk && risk.level===2) { headline=reputation+' · '+proxyLabel; tone='red'; }
   if (det.compromised===true || scam.data.listed) { headline=det.compromised?'存在设备入侵标记':'命中外部黑名单'; tone='red'; }
-  return report(node,ip,[i.country || p.countryCode,i.city || p.city].filter(Boolean).join(' · '),headline,tone,primary,detail,reputationRows);
+  return report(node,ip,[i.country || p.countryCode,i.city || p.city].filter(Boolean).join(' · '),headline,tone,primary,detail);
 }
 main().then(htmlMessage=>$done({title:'IPInsight',htmlMessage})).catch(err=>{
   let message = String(err && err.message || '未知错误').replace(/https?:\/\/\S+/gi,'[请求地址]');
