@@ -1,4 +1,4 @@
-// Quantumult X · 节点 IP 检测 · 1.8.0
+// Quantumult X · 节点 IP 检测 · 1.8.1
 // [task_local]
 // event-interaction IPInsight.js, tag=IPInsight, img-url=checkmark.shield.system, enabled=true
 // 可选项仅保存在本机。直连比对会向 api.ipify.org 发起一次 direct 请求。
@@ -128,7 +128,7 @@ async function main() {
   if (scam.data.checked && !scam.data.proxy) negatives.push('Scamalytics');
   const clear = !hits.length && negatives.length>0;
   const compared = v4(direct.data.ip), same = compared && exits.includes(direct.data.ip);
-  const primary = [['线路类型',line,'blue',p.isBroadcast===true?'广播 IP':p.isBroadcast===false?'原生 IP':'']];
+  const primary = [['线路类型',line,line==='住宅 IP'?'green':'blue',p.isBroadcast===true?'广播 IP':p.isBroadcast===false?'原生 IP':'']];
   if (exits.length>1) primary.unshift(['多个出口',exits.length+' 个 IPv4','amber','本报告评估 '+ip]);
   if (scam.data.proxyDetail) primary.push(['代理详情',scam.data.proxyDetail,'amber','Scamalytics']);
   if (behavior.length) primary.push(['行为标记',behavior.join(' · '),det.compromised?'red':'amber','proxycheck']);
@@ -158,14 +158,16 @@ async function main() {
     Array.isArray(ports) ? (ports.length?'amber':'green') : sh.why==='无收录'?'green':'gray','Shodan']);
   detail.push(['扫描记录',g.noise===true?'有近期扫描记录':g.noise===false?'未见近期扫描':gn.why==='无收录'?'无扫描收录':gn.why || '无查询结果',
     g.noise===true?'amber':(g.noise===false || gn.why==='无收录')?'green':'gray',[({malicious:'恶意',benign:'良性'})[g.classification],g.riot===true?'已知公共服务':'','GreyNoise'].filter(Boolean).join(' · ')]);
-  const reputation = risk ? 'IP 欺诈'+risk.text : 'IP 欺诈风险待确认';
-  const proxyLabel = hits.length ? (scam.data.residentialProxy?'已识别住宅代理':'已识别代理') : clear?'未发现代理标记':'代理状态未知';
-  let headline = reputation+' · '+proxyLabel;
-  let tone = risk && risk.level===2?'red':hits.length || (risk && risk.level===1)?'amber':risk && risk.level===0 && clear?'green':'gray';
-  if (same) { headline='出口与直连 IPv4 相同 · '+reputation; if(tone!=='red') tone='amber'; }
-  if (exits.length>1) { headline='多个 IPv4 出口 · '+reputation; if(tone!=='red') tone='amber'; }
-  if (g.noise===true || behavior.length) { headline='存在异常行为标记 · '+reputation; if(tone!=='red') tone='amber'; }
-  if (risk && risk.level===2) { headline=reputation+' · '+proxyLabel; tone='red'; }
+  // 仅总结已获得的信号，不以运营商评分推断具体 IP 风险。
+  let headline = '检测信息不足', tone = 'gray';
+  if (scamRisk && scamRisk.level===0 && clear) { headline='未发现明显风险'; tone='green'; }
+  if (scamRisk && scam.data.isp && scamRisk.level>0) { headline='运营商风险偏高'; tone='amber'; }
+  if (hits.length) { headline=scam.data.residentialProxy?'已识别住宅代理':'已识别代理'; tone='amber'; }
+  if (same) { headline='出口与直连 IPv4 相同'; tone='amber'; }
+  if (exits.length>1) { headline='多个 IPv4 出口'; tone='amber'; }
+  if (g.noise===true || behavior.length) { headline='存在异常行为标记'; tone='amber'; }
+  if (risk && risk.level===1) { headline='IP 欺诈风险中等'; tone='amber'; }
+  if (risk && risk.level===2) { headline='IP 欺诈风险较高'; tone='red'; }
   if (det.compromised===true || scam.data.listed) { headline=det.compromised?'存在设备入侵标记':'命中外部黑名单'; tone='red'; }
   return report(node,ip,[i.country || p.countryCode,i.city || p.city].filter(Boolean).join(' · '),headline,tone,primary,detail);
 }
