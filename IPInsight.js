@@ -1,8 +1,9 @@
-// Quantumult X · 节点 IP 检测 · 1.8.1
+// Quantumult X · 节点 IP 检测 · 2.0.0
 // [task_local]
 // event-interaction IPInsight.js, tag=IPInsight, img-url=checkmark.shield.system, enabled=true
 // 可选项仅保存在本机。直连比对会向 api.ipify.org 发起一次 direct 请求。
-const config = { directCheck: true, queryPolicy: '', timeoutMs: 6000, greyNoiseKey: '', ipApiProKey: '' };
+// 将 detailed 改为 true 可恢复完整报告。
+const config = { detailed: false, directCheck: true, queryPolicy: '', timeoutMs: 6000, greyNoiseKey: '', ipApiProKey: '' };
 const colors = {red:'#ac2424', amber:'#965307', green:'#166534', blue:'#334e70', gray:'#535d6a'};
 const enc = encodeURIComponent;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -54,7 +55,8 @@ function rdapText(r) {
   if (/direct allocation/i.test(kind)) return label + ' · 直接分配';
   return label + ' · ' + (kind || '登记网段');
 }
-function report(name, ip, place, headline, tone, primary, detail) {
+// IPQS 仅提供手动查询链接，不自动请求或参与判定。
+function report(name, ip, place, headline, tone, primary, detail, history=[], reputationRows=[]) {
   function row([label, value, color, note]) {
     const fg = colors[color || 'gray'];
     const sourceNote = label==='代理识别' && note;
@@ -67,10 +69,11 @@ function report(name, ip, place, headline, tone, primary, detail) {
   function section(label, rows) {
     return rows.length ? '<tr><td colspan="2"><hr style="border:0;border-top:1px solid #9aa4af"><b>'+esc(label)+'</b></td></tr>'+rows.map(row).join('') : '';
   }
+  const address = v4(ip) ? '<a href="https://www.ipqualityscore.com/free-ip-lookup-proxy-vpn-test/lookup/'+ip+'">'+ip+'</a>' : '';
   return '<html><body style="font:13px -apple-system,sans-serif"><b style="font-size:17px">'+esc(name)+'</b><br>'+
-    '<small>'+[ip,place].filter(Boolean).map(esc).join('　·　')+'</small><br>'+
+    '<small>'+[address,esc(place)].filter(Boolean).join('　·　')+'</small><br>'+
     '<b style="color:'+colors[tone]+';font-size:16px">'+esc(headline)+'</b>'+
-    '<table width="100%" cellpadding="3" cellspacing="0">'+primary.map(row).join('')+section('补充记录',detail)+'</table></body></html>';
+    '<table width="100%" cellpadding="3" cellspacing="0">'+primary.map(row).join('')+section('出口历史 · 近 30 天',history)+section('历史信誉 · proxycheck',reputationRows)+section('补充记录',detail)+'</table></body></html>';
 }
 // Scamalytics 单一评分：0–19 低、20–59 中、60–100 高（合并高及极高）。
 // ISP 级评分仅作运营商背景参考，不推断具体 IP 风险。
@@ -79,6 +82,69 @@ function scamRating(value) {
   const level = value >= 60 ? 2 : value >= 20 ? 1 : 0;
   return {level, text:['低风险','中风险','高风险'][level], color:['green','amber','red'][level]};
 }
+// 每次手动运行至多记录一条。按节点名称隔离，不保存直连比对地址或原始响应。
+const DAY = 86400000;
+function historyRows(node, ip, country, asn, skip) {
+  const key = 'IPInsight.beta.history.v1.' + enc(node);
+  const now = Date.now();
+  let samples;
+  try {
+    const raw = $prefs.valueForKey(key);
+    const saved = raw == null || raw === '' ? [] : JSON.parse(raw);
+    if (!Array.isArray(saved) || !saved.every(r=>Array.isArray(r) && r.length===4 &&
+      Number.isFinite(r[0]) && v4(r[1]) && typeof r[2]==='string' && typeof r[3]==='string')) throw Error();
+    samples = saved.filter(r=>r[0]>now-30*DAY && r[0]<=now);
+  } catch (_) { return [['出口稳定性','无法读取历史记录','amber']]; }
+  const unique = items=>new Set(items.map(r=>r[1])).size;
+  function stability(items, note) {
+    const count = items.length;
+    const label = (count>=300?'最近 ':'检测 ')+count+' 次 · '+unique(items)+' 个不同 IP';
+    return ['出口稳定性',label,'blue',note];
+  }
+  if (skip) return [stability(samples,'本次不记录')];
+  const previous = samples;
+  samples = samples.concat([[now,ip,country,asn]]).slice(-300);
+  try {
+    const data = JSON.stringify(samples);
+    if ($prefs.setValueForKey(data,key)===false || $prefs.valueForKey(key)!==data) throw Error();
+  } catch (_) { return [stability(previous,'这次记录没存上')]; }
+  const rows = [stability(samples)];
+  function changes(i) {
+    const a = samples.map(r=>r[i]).filter(Boolean);
+    const n = a.filter((v,k)=>k>0 && a[k-1]!==v).length;
+    return {n, complete:a.length===samples.length, label:a.length<2?'待观察':n+' 次'+(a.length<samples.length?'（部分）':'')};
+  }
+  const cc = changes(2), net = changes(3);
+  const span = Math.floor((now-samples[0][0])/DAY);
+  const distinct = unique(samples);
+  const state = cc.n?'跨地区变化':net.n?'跨 ASN 变化':distinct>1?
+    (cc.complete && net.complete?'同网换 IP':'IP 有变化'):
+    samples.length>=3 && span>=2?'观测期内未换 IP':'待观察';
+  const recent = samples.filter(r=>r[0]>now-7*DAY);
+  rows.push(['出口变化',state,cc.n||net.n?'amber':'blue','跨 '+span+' 天'],
+    ['不同 IPv4','7 天 '+unique(recent)+' 个 / 30 天 '+distinct+' 个','blue'],
+    ['国家或地区',cc.label,cc.n?'amber':'gray'],['ASN 变化',net.label,net.n?'amber':'gray']);
+  const prev = samples.slice(0,-1).reverse().find(r=>r[1]!==ip);
+  if (prev) {
+    const when = samples[samples.indexOf(prev)+1][0];
+    rows.push(['上次观测换 IP',new Date(when).toISOString().slice(0,16).replace('T',' ')+' UTC','blue']);
+  }
+  return rows;
+}
+function reputation(entry, why) {
+  const attacks = entry.attack_history, past = entry.detection_history || {}, det = entry.detections || {};
+  const counts = attacks && typeof attacks==='object' && (!Array.isArray(attacks)||!attacks.length) ? Object.values(attacks) : null;
+  const known = counts && counts.every(x=>Number.isSafeInteger(x) && x>=0);
+  const total = known ? counts.reduce((a,b)=>a+b,0) : null;
+  const rows = [['历史攻击',total===null?why||'无有效数据':total?total+' 次':'未见记录',total?'amber':'gray','proxycheck']];
+  const date = x=>typeof x==='string' && /^\d{4}-\d{2}-\d{2}T/.test(x)?x.slice(0,10):'';
+  if (past.delisted===true) rows.push(['历史标记','曾撤销标记','blue',date(past.delist_datetime)]);
+  if (date(det.last_seen)) rows.push(['最近标记',date(det.last_seen),'blue',score(det.confidence)?'识别置信度 '+det.confidence+'/100':'']);
+  const services = entry.operator && entry.operator.services;
+  if (Array.isArray(services) && services.length) rows.push(['服务类型',services.slice(0,3).join(' · '),'blue']);
+  return {rows,total};
+}
+
 async function main() {
   const node = $environment.params;
   if (typeof node !== 'string' || !node.trim()) return report('请选择节点','','','从节点菜单运行检测','blue',[],[]);
@@ -89,6 +155,7 @@ async function main() {
   ]);
   const observations = [['ipify',first.data.ip],['icanhazip',typeof second.data==='string' ? second.data.trim() : ''],['IPPure',pure.data.ip]].filter(x=>v4(x[1]));
   const exits = [...new Set(observations.map(x=>x[1]))];
+  if (!exits.length && !config.detailed) return report(node,'','','没查到 IP，请检查连接后重试','amber',[],[]);
   if (!exits.length) return report(node,'','','未取得 IPv4 出口','amber',[['ipify',first.why || '无 IPv4'],['icanhazip',second.why || '无 IPv4'],['IPPure',pure.why || '无 IPv4']],[]);
   const ip = v4(pure.data.ip) ? pure.data.ip : exits[0], p = pure.data.ip===ip ? pure.data : {};
   const route = config.queryPolicy.trim() || node;
@@ -126,9 +193,11 @@ async function main() {
   const negatives = [];
   if (det.proxy===false && det.vpn===false && det.tor===false) negatives.push('proxycheck');
   if (scam.data.checked && !scam.data.proxy) negatives.push('Scamalytics');
-  const clear = !hits.length && negatives.length>0;
+  const clear = !hits.length && det.anonymous!==true && negatives.length>0;
   const compared = v4(direct.data.ip), same = compared && exits.includes(direct.data.ip);
-  const primary = [['线路类型',line,line==='住宅 IP'?'green':'blue',p.isBroadcast===true?'广播 IP':p.isBroadcast===false?'原生 IP':'']];
+  const rep = reputation(entry,proxy.why);
+  const consistent = exits.length===1 && observations.length>=2;
+  const primary = [['线路类型',line,'blue',p.isBroadcast===true?'广播 IP':p.isBroadcast===false?'原生 IP':'']];
   if (exits.length>1) primary.unshift(['多个出口',exits.length+' 个 IPv4','amber','本报告评估 '+ip]);
   if (scam.data.proxyDetail) primary.push(['代理详情',scam.data.proxyDetail,'amber','Scamalytics']);
   if (behavior.length) primary.push(['行为标记',behavior.join(' · '),det.compromised?'red':'amber','proxycheck']);
@@ -141,7 +210,7 @@ async function main() {
   primary.push(['代理识别',hits.length?(scam.data.residentialProxy?'住宅代理':'已标记为代理'):clear?'未发现代理标记':'无判定结果',
     hits.length?'amber':clear?'green':'gray',hits.join('、') || negatives.join('、')]);
   primary.push(['出口一致性',exits.length>1?'多个 IPv4 出口':observations.length>=2?observations.length+' 处一致':'仅取得一处有效出口',exits.length>1?'amber':observations.length>=2?'green':'gray']);
-  if (config.directCheck) primary.push(['IPv4 隐私',same?'与直连地址相同':compared?'未暴露直连地址':direct.why || '直连查询失败',
+  if (config.directCheck) primary.push(['IPv4 隐私',same?'与直连地址相同':compared?'与直连 IPv4 不同':direct.why || '直连查询失败',
     same?'red':compared?'green':'gray']);
   const asn = String(i.org || a.as || (entry.network || {}).asn || (p.asn?'AS'+p.asn:'')).match(/AS\d+/i);
   const rdName = rd.data.name || rd.data.handle;
@@ -158,18 +227,46 @@ async function main() {
     Array.isArray(ports) ? (ports.length?'amber':'green') : sh.why==='无收录'?'green':'gray','Shodan']);
   detail.push(['扫描记录',g.noise===true?'有近期扫描记录':g.noise===false?'未见近期扫描':gn.why==='无收录'?'无扫描收录':gn.why || '无查询结果',
     g.noise===true?'amber':(g.noise===false || gn.why==='无收录')?'green':'gray',[({malicious:'恶意',benign:'良性'})[g.classification],g.riot===true?'已知公共服务':'','GreyNoise'].filter(Boolean).join(' · ')]);
-  // 仅总结已获得的信号，不以运营商评分推断具体 IP 风险。
-  let headline = '检测信息不足', tone = 'gray';
-  if (scamRisk && scamRisk.level===0 && clear) { headline='未发现明显风险'; tone='green'; }
-  if (scamRisk && scam.data.isp && scamRisk.level>0) { headline='运营商风险偏高'; tone='amber'; }
-  if (hits.length) { headline=scam.data.residentialProxy?'已识别住宅代理':'已识别代理'; tone='amber'; }
-  if (same) { headline='出口与直连 IPv4 相同'; tone='amber'; }
-  if (exits.length>1) { headline='多个 IPv4 出口'; tone='amber'; }
-  if (g.noise===true || behavior.length) { headline='存在异常行为标记'; tone='amber'; }
-  if (risk && risk.level===1) { headline='IP 欺诈风险中等'; tone='amber'; }
-  if (risk && risk.level===2) { headline='IP 欺诈风险较高'; tone='red'; }
-  if (det.compromised===true || scam.data.listed) { headline=det.compromised?'存在设备入侵标记':'命中外部黑名单'; tone='red'; }
-  return report(node,ip,[i.country || p.countryCode,i.city || p.city].filter(Boolean).join(' · '),headline,tone,primary,detail);
+  const location = entry.location || {};
+  const countries = [...new Set([i.country,p.countryCode,location.country_code].filter(x=>typeof x==='string' && /^[a-z]{2}$/i.test(x)).map(x=>x.toUpperCase()))];
+  const country = countries.length===1 ? countries[0] : '';
+  const skip = same?'与直连相同':!consistent?'出口未确认':config.directCheck && !compared?'直连比对失败':'';
+  const history = historyRows(node,ip,country,asn?asn[0].toUpperCase():'',skip);
+  const stabilityRow = history.shift();
+  primary.splice(1,0,stabilityRow);
+  if (countries.length>1) primary.push(['地区数据',countries.join(' / '),'amber','来源不一致']);
+  const place = countries.length>1?'地区待确认':[country,i.city || p.city || location.city_name].filter(Boolean).join(' · ');
+  // 判定只看有效信号。定位、端口、出口回显等元数据不能单独算作风险检测。
+  const checked = !!scamRisk || scam.data.checked || rep.total!==null ||
+    [det.proxy,det.vpn,det.tor,det.compromised,det.scraper,det.anonymous,a.proxy,g.noise]
+      .some(x=>typeof x==='boolean') || Array.isArray(s.tags);
+  const alerts = [];
+  if (det.compromised===true) alerts.push('有设备被入侵的记录');
+  if (scam.data.listed) alerts.push('IP 在黑名单中');
+  if (risk && risk.level===2) alerts.push('IP 欺诈风险高');
+  const severe = alerts.length>0;
+  if (same) alerts.push('检测到了你的直连 IP，请检查分流');
+  if (exits.length>1) alerts.push('同时出现 '+exits.length+' 个 IP，只评估了上方地址');
+  if (hits.length) alerts.push(scam.data.residentialProxy?'被识别为住宅代理':'被识别为代理或 VPN');
+  if (risk && risk.level===1) alerts.push('IP 欺诈风险中等');
+  if (rep.total>0) alerts.push('这个 IP 有 '+rep.total+' 次历史攻击记录');
+  if (g.noise===true) alerts.push('近期有网络扫描记录');
+  if (det.scraper===true) alerts.push('有自动抓取网页的记录');
+  if (det.anonymous===true && !hits.length) alerts.push('被标记为匿名网络');
+  const headline = alerts[0] || (checked?'未发现明显风险':'风险检测失败，请重试');
+  const tone = severe?'red':alerts.length?'amber':checked?'green':'gray';
+  if (!config.detailed) {
+    const connection = {'住宅 IP':'住宅网络','托管网络':'机房网络','移动网络':'移动网络',
+      '住宅与托管标记并存':'各网站判断不一致','非住宅 IP':'非家庭宽带'}[line];
+    const rows = [];
+    if (connection) rows.push(['线路',connection,'blue']);
+    if (risk) rows.push(['欺诈评分',v+'/100',risk.color]);
+    if (clear) rows.push(['代理识别','未发现','blue']);
+    rows.push(stabilityRow);
+    if (alerts.length>1) rows.push(['另需留意',alerts.slice(1).join('。'),'amber']);
+    return report(node,ip,place,headline,tone,rows,[]);
+  }
+  return report(node,ip,place,headline,tone,primary,detail,history,rep.rows);
 }
 main().then(htmlMessage=>$done({title:'IPInsight',htmlMessage})).catch(err=>{
   let message = String(err && err.message || '未知错误').replace(/https?:\/\/\S+/gi,'[请求地址]');
