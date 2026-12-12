@@ -1,4 +1,4 @@
-// Quantumult X · 节点 IP 检测 · 2.0.0-beta.3
+// Quantumult X · 节点 IP 检测 · 2.0.0-beta.4
 // [task_local]
 // event-interaction IPInsight-beta.js, tag=IPInsight Beta, img-url=checkmark.shield.system, enabled=true
 // 可选项仅保存在本机。直连比对会向 api.ipify.org 发起一次 direct 请求。
@@ -85,7 +85,6 @@ function scamRating(value) {
 // 每次手动运行至多记录一条。按节点名称隔离，不保存直连比对地址或原始响应。
 const DAY = 86400000;
 function historyRows(node, ip, country, asn, skip) {
-  if (skip) return [['出口历史','本次不计入','gray',skip]];
   const key = 'IPInsight.beta.history.v1.' + enc(node);
   const now = Date.now();
   let samples;
@@ -95,16 +94,21 @@ function historyRows(node, ip, country, asn, skip) {
     if (!Array.isArray(saved) || !saved.every(r=>Array.isArray(r) && r.length===4 &&
       Number.isFinite(r[0]) && v4(r[1]) && typeof r[2]==='string' && typeof r[3]==='string')) throw Error();
     samples = saved.filter(r=>r[0]>now-30*DAY && r[0]<=now);
-  } catch (_) { return [['出口历史','读取失败','amber','本次未写入']]; }
-  samples.push([now,ip,country,asn]);
-  const capped = samples.length>=300;
-  samples = samples.slice(-300);
-  const rows = [];
+  } catch (_) { return [['出口稳定性','无法读取历史记录','amber']]; }
+  const unique = items=>new Set(items.map(r=>r[1])).size;
+  function stability(items, note) {
+    const count = items.length;
+    const label = (count>=300?'最近 ':'检测 ')+count+' 次 · '+unique(items)+' 个不同 IP';
+    return ['出口稳定性',label,'blue',note];
+  }
+  if (skip) return [stability(samples,'本次不记录')];
+  const previous = samples;
+  samples = samples.concat([[now,ip,country,asn]]).slice(-300);
   try {
     const data = JSON.stringify(samples);
     if ($prefs.setValueForKey(data,key)===false || $prefs.valueForKey(key)!==data) throw Error();
-  } catch (_) { rows.push(['本地存储','保存失败','amber','本次仅预览']); }
-  const unique = items=>new Set(items.map(r=>r[1])).size;
+  } catch (_) { return [stability(previous,'这次记录没存上')]; }
+  const rows = [stability(samples)];
   function changes(i) {
     const a = samples.map(r=>r[i]).filter(Boolean);
     const n = a.filter((v,k)=>k>0 && a[k-1]!==v).length;
@@ -117,7 +121,7 @@ function historyRows(node, ip, country, asn, skip) {
     (cc.complete && net.complete?'同网换 IP':'IP 有变化'):
     samples.length>=3 && span>=2?'观测期内未换 IP':'待观察';
   const recent = samples.filter(r=>r[0]>now-7*DAY);
-  rows.push(['出口变化',state,cc.n||net.n?'amber':'blue',samples.length+' 次采样 · 跨 '+span+' 天'+(capped?' · 达上限':'')],
+  rows.push(['出口变化',state,cc.n||net.n?'amber':'blue','跨 '+span+' 天'],
     ['不同 IPv4','7 天 '+unique(recent)+' 个 / 30 天 '+distinct+' 个','blue'],
     ['国家或地区',cc.label,cc.n?'amber':'gray'],['ASN 变化',net.label,net.n?'amber':'gray']);
   const prev = samples.slice(0,-1).reverse().find(r=>r[1]!==ip);
@@ -228,8 +232,8 @@ async function main() {
   const country = countries.length===1 ? countries[0] : '';
   const skip = same?'与直连相同':!consistent?'出口未确认':config.directCheck && !compared?'直连比对失败':'';
   const history = historyRows(node,ip,country,asn?asn[0].toUpperCase():'',skip);
-  const change = history.shift();
-  primary.splice(1,0,change);
+  const stabilityRow = history.shift();
+  primary.splice(1,0,stabilityRow);
   if (countries.length>1) primary.push(['地区数据',countries.join(' / '),'amber','来源不一致']);
   const place = countries.length>1?'地区待确认':[country,i.city || p.city || location.city_name].filter(Boolean).join(' · ');
   // 判定只看有效信号。定位、端口、出口回显等元数据不能单独算作风险检测。
@@ -252,20 +256,13 @@ async function main() {
   const headline = alerts[0] || (checked?'未发现明显风险':'风险检测失败，请重试');
   const tone = severe?'red':alerts.length?'amber':checked?'green':'gray';
   if (!config.detailed) {
-    const summary = {
-      '跨地区变化':'国家或地区变过', '跨 ASN 变化':'所属网络变过',
-      '同网换 IP':'换过 IP，地区和网络没变', 'IP 有变化':'换过 IP',
-      '观测期内未换 IP':'多次检测都用同一 IP', '待观察':'记录还少，暂时看不出',
-      '读取失败':'无法读取历史记录', '保存失败':'这次记录没存上',
-      '本次不计入':'未确认出口，这次不记录'
-    };
     const connection = {'住宅 IP':'住宅网络','托管网络':'机房网络','移动网络':'移动网络',
       '住宅与托管标记并存':'各网站判断不一致','非住宅 IP':'非家庭宽带'}[line];
     const rows = [];
     if (connection) rows.push(['线路',connection,'blue']);
     if (risk) rows.push(['欺诈评分',v+'/100',risk.color]);
     if (clear) rows.push(['代理识别','未发现','blue']);
-    rows.push(['近 30 天',summary[change[1]] || change[1],change[2]]);
+    rows.push(stabilityRow);
     if (alerts.length>1) rows.push(['另需留意',alerts.slice(1).join('。'),'amber']);
     return report(node,ip,place,headline,tone,rows,[]);
   }
