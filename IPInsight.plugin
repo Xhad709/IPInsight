@@ -1,0 +1,7 @@
+#!name=IPInsight
+#!desc=从节点菜单手动检测 IPv4 出口、代理标记和欺诈风险，统计近 30 天的出口变化。会查询第三方服务并直连比对 IPv4。
+#!author=Xhad709
+#!homepage=https://github.com/Xhad709/IPInsight
+
+[Script]
+generic script-path=https://raw.githubusercontent.com/Xhad709/IPInsight/main/IPInsight.loon.js,tag=IPInsight,img-url=checkmark.shield.system,timeout=30,enable=true
