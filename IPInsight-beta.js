@@ -1,4 +1,4 @@
-// Quantumult X · 节点 IP 检测 · 2.0.0-beta.4
+// Quantumult X · 节点 IP 检测 · 2.0.1-beta.1
 // [task_local]
 // event-interaction IPInsight-beta.js, tag=IPInsight Beta, img-url=checkmark.shield.system, enabled=true
 // 可选项仅保存在本机。直连比对会向 api.ipify.org 发起一次 direct 请求。
@@ -69,11 +69,13 @@ function report(name, ip, place, headline, tone, primary, detail, history=[], re
   function section(label, rows) {
     return rows.length ? '<tr><td colspan="2"><hr style="border:0;border-top:1px solid #9aa4af"><b>'+esc(label)+'</b></td></tr>'+rows.map(row).join('') : '';
   }
-  const address = v4(ip) ? '<a href="https://www.ipqualityscore.com/free-ip-lookup-proxy-vpn-test/lookup/'+ip+'">'+ip+'</a>' : '';
-  return '<html><body style="font:13px -apple-system,sans-serif"><b style="font-size:17px">'+esc(name)+'</b><br>'+
+  const url = v4(ip) ? 'https://www.ipqualityscore.com/free-ip-lookup-proxy-vpn-test/lookup/'+ip : '';
+  const address = url ? '<a href="'+url+'">'+ip+'</a>' : '';
+  const htmlMessage = '<html><body style="font:13px -apple-system,sans-serif"><b style="font-size:17px">'+esc(name)+'</b><br>'+
     '<small>'+[address,esc(place)].filter(Boolean).join('　·　')+'</small><br>'+
     '<b style="color:'+colors[tone]+';font-size:16px">'+esc(headline)+'</b>'+
     '<table width="100%" cellpadding="3" cellspacing="0">'+primary.map(row).join('')+section('出口历史 · 近 30 天',history)+section('历史信誉 · proxycheck',reputationRows)+section('补充记录',detail)+'</table></body></html>';
+  return {htmlMessage, url, ip};
 }
 // Scamalytics 单一评分：0–19 低、20–59 中、60–100 高（合并高及极高）。
 // ISP 级评分仅作运营商背景参考，不推断具体 IP 风险。
@@ -268,7 +270,15 @@ async function main() {
   }
   return report(node,ip,place,headline,tone,primary,detail,history,rep.rows);
 }
-main().then(htmlMessage=>$done({title:'IPInsight Beta',htmlMessage})).catch(err=>{
+main().then(({htmlMessage,url,ip})=>{
+  // 仅点击通知时打开本次报告对应的 IPQS 页面。通知不可用时仍显示报告。
+  if (url && typeof $notify==='function') {
+    try {
+      $notify('IPInsight · IPQS 复核', '', '点此查询出口 IP 尾号 '+ip.split('.').slice(-2).join('.'), {'open-url':url});
+    } catch (_) { /* 通知不影响检测结果 */ }
+  }
+  $done({title:'IPInsight Beta',htmlMessage});
+}).catch(err=>{
   let message = String(err && err.message || '未知错误').replace(/https?:\/\/\S+/gi,'[请求地址]');
   for (const key of [config.greyNoiseKey,config.ipApiProKey]) if (key) message=message.split(key).join('[密钥]');
   message=message.slice(0,100);

@@ -2,7 +2,7 @@
 
 IPInsight 是 Quantumult X 的交互式出口 IP 查询脚本，显示出口一致性、代理识别和 Scamalytics 欺诈风险评分及独立网络安全信号。
 
-当前正式版为 2.0.0，默认显示精简报告。
+当前正式版为 2.0.1，默认显示精简报告。
 
 ## 在 Quantumult X 中配置
 
@@ -22,7 +22,7 @@ event-interaction https://raw.githubusercontent.com/Xhad709/IPInsight/main/IPIns
 - Scamalytics 是唯一展示的数值评分：0–19 低风险、20–59 中风险、60–100 高风险。运营商评分只代表运营商层面的风险，不作为具体 IP 风险结论。
 - IPPure、proxycheck、IPinfo、RDAP、Shodan、GreyNoise 等原有查询保留，用于网络属性、代理识别及异常记录等独立检测。
 - 有有效风险检测结果且未命中异常时显示“未发现明显风险”。部分查询失败不会单独触发警告。全部风险检测失败时提示重试。结果仅供筛选参考，无法预测账号状态。
-- IPQS 仅供手动查询。点击报告中的 IPv4 地址可打开 IPQS 网页，脚本不会自动请求该服务。
+- 每次取得出口 IPv4 后，IPInsight 会发一条 Quantumult X 通知。点通知可手动打开本次报告对应的 IPQS 页面，脚本不会自动访问 IPQS。无需再运行独立的 `IPQS.js`。若没看到横幅，请查看通知中心，并确认已允许 Quantumult X 发送通知。
 
 ## 出口稳定性
 
