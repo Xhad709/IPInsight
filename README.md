@@ -2,13 +2,13 @@
 
 IPInsight 是 Quantumult X 和 Loon 的交互式出口 IP 查询脚本，显示出口一致性、代理识别和 Scamalytics 欺诈风险评分及独立网络安全信号。
 
-当前正式版为 2.0.1，默认显示精简报告。
+当前正式版为 2.1.0，默认显示精简报告。
 
 ## 在 Loon 中配置
 
 在「插件」中添加 [IPInsight.plugin](https://raw.githubusercontent.com/Xhad709/IPInsight/main/IPInsight.plugin) 并启用。启动 Loon 后，从要检测的节点菜单手动运行 **IPInsight**。插件已引用 [Loon 脚本](https://raw.githubusercontent.com/Xhad709/IPInsight/main/IPInsight.loon.js)，无需另加脚本或开启 MITM。
 
-Loon 版基于 2.0.1，沿用相同的查询服务、直连比对和评分逻辑。出口历史保存在 Loon 本机存储中，与 Quantumult X 分开统计。
+Loon 版基于 2.1.0，沿用相同的查询服务、直连比对和评分逻辑。出口历史保存在 Loon 本机存储中，与 Quantumult X 分开统计。
 
 ## 在 Quantumult X 中配置
 
@@ -20,6 +20,10 @@ event-interaction https://raw.githubusercontent.com/Xhad709/IPInsight/main/IPIns
 ```
 
 启动 Quantumult X 隧道后，从要检测的节点菜单运行 IPInsight。后续版本沿用同一脚本路径，更新后可在 Quantumult X 刷新脚本缓存。
+
+## Google 地区
+
+精简和详细报告均显示「Google 地区」。取得出口 IPv4 后，脚本通过所选节点并行请求一次 [Google 服务条款](https://policies.google.com/terms?hl=en)，读取页面的 Country version。此结果仅代表该次访问所见的地区版本，可能与 IP 数据库、账号地区或其他 Google 服务不同。查询失败时显示原因，不影响风险评分和出口历史。
 
 ## 查询与隐私
 

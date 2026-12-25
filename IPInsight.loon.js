@@ -1,4 +1,4 @@
-// Loon · 节点 IP 检测 · 基于 IPInsight 2.0.1
+// Loon · 节点 IP 检测 · 基于 IPInsight 2.1.0
 // 订阅 https://raw.githubusercontent.com/Xhad709/IPInsight/main/IPInsight.plugin
 // 从目标节点菜单运行。默认直连比对 IPv4，检测结果按节点名称保存在本机。
 // 将 detailed 改为 true 可恢复完整报告。
@@ -149,6 +149,26 @@ function reputation(entry, why) {
   return {rows,total};
 }
 
+// 仅显示所选节点访问 Google 条款页时取得的地区，不参与 IP 归属、历史或评分。
+function googleRegionRow(result) {
+  if (result.why) return ['Google 地区',result.why,'gray'];
+  const names = {"China":"中国大陆","Mainland China":"中国大陆","China mainland":"中国大陆","Hong Kong":"香港","Hong Kong SAR China":"香港","Taiwan":"台湾","Macao":"澳门","Macau":"澳门","Japan":"日本","Singapore":"新加坡","United States":"美国","United Kingdom":"英国","South Korea":"韩国","Canada":"加拿大","Australia":"澳大利亚","Germany":"德国","France":"法国","India":"印度","Netherlands":"荷兰","Malaysia":"马来西亚","Thailand":"泰国","Philippines":"菲律宾","Indonesia":"印度尼西亚","Vietnam":"越南"};
+  function plain(html) {
+    return html.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi," ")
+      .replace(/<!--[\s\S]*?-->/g," ").replace(/<[^>]+>/g," ")
+      .replace(/&(?:nbsp|#160|#xA0);/gi," ").replace(/&amp;/g,"&")
+      .replace(/&#39;|&apos;/g,"'").replace(/[\u200b-\u200f\ufeff]/g,"")
+      .replace(/\s+/g," ").trim();
+  }
+  function parse(html) {
+    const m = plain(html).match(/\bCountry version\s*:\s*(.{1,75}?)\s+What[’']s covered in these terms/i);
+    const value = m ? plain(m[1]) : "";
+    if (!/^[A-Za-zÀ-ž][A-Za-zÀ-ž &(),.'’\-]{1,74}$/.test(value)) return "未读到地区";
+    return names[value] ? names[value]+" · "+value : value;
+  }
+  const region = parse(result.data);
+  return ['Google 地区',region,region==='未读到地区'?'gray':'blue'];
+}
 async function main() {
   const params = typeof $environment !== 'undefined' && $environment && $environment.params || {};
   const node = (params.nodeInfo && params.nodeInfo.name) || params.node;
@@ -164,12 +184,13 @@ async function main() {
   if (!exits.length) return report(node,'','','未取得 IPv4 出口','amber',[['ipify',first.why || '无 IPv4'],['icanhazip',second.why || '无 IPv4'],['IPPure',pure.why || '无 IPv4']],[]);
   const ip = v4(pure.data.ip) ? pure.data.ip : exits[0], p = pure.data.ip===ip ? pure.data : {};
   const route = config.queryPolicy.trim() || node;
-  const [rd, info, proxy, sc, sh, gn, pa, dns, backup] = await Promise.all([
+  const [rd, info, proxy, sc, sh, gn, pa, dns, google, backup] = await Promise.all([
     get('https://rdap.org/ip/'+ip,route), get('https://ipinfo.io/'+ip+'/json',route),
     get('https://proxycheck.io/v3/'+ip,route),get('https://scamalytics.com/ip/'+ip,route,{html:true}),
     get('https://internetdb.shodan.io/'+ip,route),get('https://api.greynoise.io/v3/community/'+ip,route,{headers:config.greyNoiseKey?{key:config.greyNoiseKey}:{}}),
     config.ipApiProKey ? get('https://pro.ip-api.com/json/'+ip+'?fields=status,query,as,hosting,proxy&key='+enc(config.ipApiProKey),route) : missing('未配密钥'),
     get('https://dns.google/resolve?type=PTR&name='+ip.split('.').reverse().join('.')+'.in-addr.arpa',route),
+    get('https://policies.google.com/terms?hl=en',node,{html:true,headers:{'Accept-Language':'en','Cache-Control':'no-cache'}}),
     config.directCheck && !v4(direct.data.ip) ? get('https://ipv4.icanhazip.com/','DIRECT',{html:true}) : missing('')
   ]);
   if (typeof backup.data==='string' && v4(backup.data.trim())) direct = {data:{ip:backup.data.trim()}};
@@ -238,7 +259,8 @@ async function main() {
   const skip = same?'与直连相同':!consistent?'出口未确认':config.directCheck && !compared?'直连比对失败':'';
   const history = historyRows(node,ip,country,asn?asn[0].toUpperCase():'',skip);
   const stabilityRow = history.shift();
-  primary.splice(1,0,stabilityRow);
+  const googleRow = googleRegionRow(google);
+  primary.splice(1,0,googleRow,stabilityRow);
   if (countries.length>1) primary.push(['地区数据',countries.join(' / '),'amber','来源不一致']);
   const place = countries.length>1?'地区待确认':[country,i.city || p.city || location.city_name].filter(Boolean).join(' · ');
   // 判定只看有效信号。定位、端口、出口回显等元数据不能单独算作风险检测。
@@ -263,7 +285,7 @@ async function main() {
   if (!config.detailed) {
     const connection = {'住宅 IP':'住宅网络','托管网络':'机房网络','移动网络':'移动网络',
       '住宅与托管标记并存':'各网站判断不一致','非住宅 IP':'非家庭宽带'}[line];
-    const rows = [];
+    const rows = [googleRow];
     if (connection) rows.push(['线路',connection,'blue']);
     if (risk) rows.push(['欺诈评分',v+'/100',risk.color]);
     if (clear) rows.push(['代理识别','未发现','blue']);
